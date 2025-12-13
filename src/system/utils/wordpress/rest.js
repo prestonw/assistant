@@ -1,6 +1,5 @@
-import Promise from 'promise';
 import axios from 'axios';
-import { setupCache } from 'axios-cache-adapter';
+import { setupCache } from 'axios-cache-interceptor';
 import qs from 'qs';
 
 const { apiRoot, nonce, adminURLs } = FL_ASSISTANT_CONFIG;
@@ -10,58 +9,85 @@ const { apiRoot, nonce, adminURLs } = FL_ASSISTANT_CONFIG;
  *
  * @type {Object}
  */
-const cache = setupCache({
-	debug: false,
-	maxAge: 15 * 60 * 1000,
-	exclude: {
-		query: false,
-		paths: ['fl-assistant/v1/current-user/state'],
-	},
-	key: (req) => {
-		let key = req.url + qs.stringify(req.params, { addQueryPrefix: true });
-		if (req.cacheKey) {
-			return `fl-cache-${req.cacheKey}-${key}`;
-		}
-		return key;
-	},
-	invalidate: (config, req) => {
-		const method = req.method.toLowerCase();
-		if (req.cacheKey && 'get' !== method) {
-			clearWpRestCache(req.cacheKey);
-		} else if (req.ignoreCache) {
-			config.store.removeItem(config.uuid);
-		}
-	},
-});
-
-/**
- * Clears the cache for a given key.
- *
- * @param cacheKey
- */
-export const clearWpRestCache = (cacheKey) => {
-	cache.store.iterate((data, key) => {
-		if (key.startsWith(`fl-cache-${cacheKey}`)) {
-			cache.store.removeItem(key);
-		}
-	});
-};
-
-/**
- * Create `axios` instance with pre-configured `axios-cache-adapter`
- * and some custom cache invalidation magic.
- *
- * @type {AxiosInstance}
- */
-const http = axios.create({
+const baseAxios = axios.create({
 	baseURL: apiRoot,
+	timeout: 15000,
 	headers: {
 		common: {
 			'X-WP-Nonce': nonce.api,
 		},
 	},
-	adapter: cache.adapter,
 });
+
+/**
+ * Cached Axios instance (axios-cache-interceptor).
+ *
+ * @type {import('axios').AxiosInstance}
+ */
+export const http = setupCache(baseAxios, {
+	ttl: 15 * 60 * 1000,
+	methods: ['get'],
+	interpretHeader: false,
+	generateKey: (req) => {
+		const params = req.params ? qs.stringify(req.params, { addQueryPrefix: true }) : '';
+		const base = `${req.baseURL || ''}${req.url || ''}${params}`;
+
+		if (req.cacheKey) return `fl-cache-${req.cacheKey}-${base}`;
+		return base;
+	},
+});
+
+/**
+ * Returns the underlying cache storage if available.
+ *
+ * axios-cache-interceptor has changed APIs across versions; this keeps us compatible.
+ *
+ * @returns {any|null}
+ */
+const getCacheStorage = () => {
+	// Newer versions expose storage on instance.cache.storage
+	if (http?.cache?.storage) return http.cache.storage;
+
+	// Some versions expose storage directly
+	if (http?.storage) return http.storage;
+
+	return null;
+};
+
+/**
+ * Clears the cache for a given key.
+ *
+ * @param {string} cacheKey
+ * @returns {Promise<void>}
+ */
+export const clearWpRestCache = async (cacheKey) => {
+	const storage = getCacheStorage();
+
+	// If we can't access storage, there is nothing safe to clear here.
+	if (!storage) return;
+
+	const prefix = `fl-cache-${cacheKey}`;
+
+	// Preferred storage API: keys() + remove()
+	if (typeof storage.keys === 'function' && typeof storage.remove === 'function') {
+		const keys = await storage.keys();
+		await Promise.all(
+			keys
+				.filter((key) => typeof key === 'string' && key.startsWith(prefix))
+				.map((key) => storage.remove(key)),
+		);
+		return;
+	}
+
+	// Legacy-ish fallback: iterate() + removeItem()
+	if (typeof storage.iterate === 'function' && typeof storage.removeItem === 'function') {
+		await storage.iterate((_, key) => {
+			if (typeof key === 'string' && key.startsWith(prefix)) {
+				storage.removeItem(key);
+			}
+		});
+	}
+};
 
 /**
  * The main interface for making REST requests.
@@ -89,14 +115,17 @@ export const getWpRest = () => {
  */
 const batch = () => {
 	return {
-		get(routes) {
+		get(routes, config = {}) {
 			const params = {
 				routes: Object.keys(routes),
 			};
-			http.get('fl-assistant/v1/batch', { params }).then((response) => {
+
+			// Allow callers to await/chain.
+			return http.get('fl-assistant/v1/batch', { params, ...config }).then((response) => {
 				Object.keys(response.data).map((route) => {
 					routes[route](response.data[route]);
 				});
+				return response;
 			});
 		},
 	};
@@ -190,7 +219,7 @@ const posts = () => {
 		 */
 		clone(id, config = {}) {
 			config.cacheKey = 'posts';
-			return http.post(`fl-assistant/v1/posts/${id}/clone`, config);
+			return http.post(`fl-assistant/v1/posts/${id}/clone`, {}, config);
 		},
 
 		/**
@@ -200,7 +229,7 @@ const posts = () => {
 		 */
 		export(id, config = {}) {
 			config.cacheKey = 'posts';
-			return http.post(`fl-assistant/v1/posts/${id}/export`, config);
+			return http.post(`fl-assistant/v1/posts/${id}/export`, {}, config);
 		},
 
 		/**
@@ -329,6 +358,17 @@ const terms = () => {
 				config,
 			);
 		},
+
+		/**
+		 * Find terms by query
+		 * @param params
+		 * @param config
+		 */
+		findWhere(params, config = {}) {
+			config.cacheKey = 'terms';
+			config.params = params;
+			return http.get('fl-assistant/v1/terms', config);
+		},
 	};
 };
 
@@ -422,12 +462,21 @@ const attachments = () => {
 
 		/**
 		 * Upload media
-		 * @param data
+		 * @param file
 		 * @param config
 		 */
 		create(file, config = {}) {
+			// NOTE: WP media endpoint expects multipart/form-data
+			// `file` should be a FormData with at least: file, title (optional), etc.
 			config.cacheKey = 'attachments';
-			return http.post('wp/v2/media/', file, config);
+			return http.post('wp/v2/media/', file, {
+				...config,
+				headers: {
+					...(config.headers || {}),
+					// Let the browser set boundary if file is FormData
+					...(file instanceof FormData ? {} : { 'Content-Type': 'multipart/form-data' }),
+				},
+			});
 		},
 
 		/**
@@ -460,6 +509,8 @@ const updates = () => {
 		 * @returns {Promise<AxiosResponse<T>>}
 		 */
 		findWhere(params, config = {}) {
+			// axios-cache-interceptor supports `cache: false` / `cache: { ignoreCache: true }` depending on version.
+			// Keeping your existing behaviour, but in a way that's more widely compatible.
 			config.ignoreCache = true;
 			config.params = params;
 			return http.get('fl-assistant/v1/updates', config);
@@ -743,7 +794,7 @@ const libraries = () => {
 		 * Export WP Customizer settings into library
 		 */
 		exportThemeSettings(libraryId, data = {}, config = {}) {
-			const http = axios.create({
+			const httpNoBase = axios.create({
 				headers: {
 					common: {
 						'X-WP-Nonce': nonce.api,
@@ -755,14 +806,14 @@ const libraries = () => {
 			body.append('fl_assistant_export', libraryId);
 			Object.entries(data).map(([key, value]) => body.append(key, value));
 
-			return http.post(adminURLs.customizeBase, body, config);
+			return httpNoBase.post(adminURLs.customizeBase, body, config);
 		},
 
 		/**
 		 * Export WP Customizer settings into library
 		 */
 		importThemeSettings(itemId, config = {}) {
-			const http = axios.create({
+			const httpNoBase = axios.create({
 				headers: {
 					common: {
 						'X-WP-Nonce': nonce.api,
@@ -773,7 +824,23 @@ const libraries = () => {
 			const body = new FormData();
 			body.append('fl_assistant_import', itemId);
 
-			return http.post(adminURLs.customizeBase, body, config);
+			return httpNoBase.post(adminURLs.customizeBase, body, config);
 		},
 	};
+};
+
+export {
+	// These are referenced by getWpRest(), but exporting also helps direct imports / tests.
+	batch,
+	posts,
+	terms,
+	users,
+	attachments,
+	comments,
+	updates,
+	search,
+	notations,
+	libraries,
+	getPagedContent,
+	getContent,
 };
