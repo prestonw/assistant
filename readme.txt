@@ -4,7 +4,7 @@ Tags: Assistant Pro, Beaver Builder, Page Builder, Gutenberg, Blocks
 Requires at least: 5.2
 Tested up to: 6.8
 Requires PHP: 5.6
-Stable tag: 1.5.3.1
+Stable tag: 1.5.3.2
 License: GPL2+
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
