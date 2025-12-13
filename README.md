@@ -26,3 +26,8 @@ Areas of interest for the project include:
 - Assistant is NOT trying to bring over every feature from the admin.
 - Assistant is NOT focused solely on people who use Beaver Builder. It should be able to work well with any editing environment including Gutenberg, Classic Editor and other page builders.
 - Assistant is NOT an “official” front end admin interface for WordPress and does not aim to someday be merged into WordPress core. It is, rather, a new front end experience for working with WordPress that site owners can choose to use.
+
+## Developers maintenance/optimisation branch
+
+Test locally
+```npx -y @wp-now/wp-now start --path . --wp 6.8.3 --blueprint .\assistant-blueprint.json```
