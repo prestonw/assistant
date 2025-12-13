@@ -30,4 +30,5 @@ Areas of interest for the project include:
 ## Developers maintenance/optimisation branch
 
 Test locally
-```npx -y @wp-now/wp-now start --path . --wp 6.8.3 --blueprint .\assistant-blueprint.json```
+
+```npx -y @wp-now/wp-now start --path . --wp 6.9 --php 8.3 --blueprint .\assistant-blueprint.json --skip-browser --port 8888```

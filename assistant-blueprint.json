@@ -1,11 +1,12 @@
 {
-    "$schema": "https://schemas.wp-now.dev/blueprint.json",
-    "phpVersion": "8.1",
-    "plugins": [
-      {
-        "path": ".",
-        "activate": true
-      }
-    ]
-  }
-  
+  "$schema": "https://playground.wordpress.net/blueprint-schema.json",
+  "landingPage": "/wp-admin/",
+  "preferredVersions": {
+    "wp": "6.9",
+    "php": "8.3"
+  },
+  "phpExtensionBundles": ["kitchen-sink"],
+  "steps": [
+    { "step": "login", "username": "admin", "password": "password" }
+  ]
+}
