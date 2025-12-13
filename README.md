@@ -29,6 +29,9 @@ Areas of interest for the project include:
 
 ## Developers maintenance/optimisation branch
 
-Test locally
+Test locally by installing WP now
 
-```npx -y @wp-now/wp-now start --path . --wp 6.9 --php 8.3 --blueprint .\assistant-blueprint.json --skip-browser --port 8888```
+```npm i -D @wp-now/wp-now```
+
+Then start the server with:
+```npm run wp```
